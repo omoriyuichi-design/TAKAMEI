@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>テトリス風ゲーム（パステル版）</title>
+<style>
+  body {
+    background: #f8f9fa;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    color: #333;
+    font-family: "Segoe UI", "Hiragino Sans", sans-serif;
+  }
+  #info {
+    display: flex;
+    justify-content: space-between;
+    width: 240px;
+    margin-bottom: 8px;
+  }
+  canvas {
+    background: #fff;
+    border: 2px solid #ccc;
+    margin-top: 10px;
+    box-shadow: 0 0 10px rgba(0,0,0,0.1);
+  }
+  button {
+    background: #a3d5ff;
+    color: #333;
+    font-size: 1.2em;
+    padding: 10px 20px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.3s;
+  }
+  button:hover { background: #bde0fe; }
+  button:disabled { background: #ccc; cursor: default; }
+</style>
+</head>
+<body>
+<div id="info">
+  <button id="startBtn">▶ スタート</button>
+  <div>スコア：<span id="score">0</span></div>
+</div>
+<canvas id="game" width="240" height="400"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const scoreDisplay = document.getElementById("score");
+const startBtn = document.getElementById("startBtn");
+
+const ROWS = 20, COLS = 12, BLOCK = 20;
+
+// パステルカラー
+const colors = [
+  null,
+  "#AEE6E6", // I：パステルシアン
+  "#FFF5A5", // O：パステルイエロー
+  "#D1B3FF", // T：パステルパープル
+  "#B8F2B2", // S：パステルグリーン
+  "#FFB3B3", // Z：パステルピンク
+  "#A3C4F3", // J：パステルブルー
+  "#FFD6A5"  // L：パステルオレンジ
+];
+
+const pieces = [
+  [[1, 1, 1, 1]],             // I
+  [[2, 2], [2, 2]],           // O
+  [[0, 3, 0], [3, 3, 3]],     // T
+  [[0, 4, 4], [4, 4, 0]],     // S
+  [[5, 5, 0], [0, 5, 5]],     // Z
+  [[6, 0, 0], [6, 6, 6]],     // J
+  [[0, 0, 7], [7, 7, 7]]      // L
+];
+
+let arena, player, running = false;
+let dropCounter = 0, dropInterval = 500, lastTime = 0;
+let score = 0;
+
+// 効果音
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(freq, duration = 0.1) {
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.frequency.value = freq;
+  osc.type = "square";
+  gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+function createArena() {
+  return Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+}
+
+function createPiece() {
+  const shape = pieces[Math.floor(Math.random() * pieces.length)];
+  return {
+    pos: { x: Math.floor(COLS / 2) - Math.ceil(shape[0].length / 2), y: 0 },
+    matrix: shape
+  };
+}
+
+function collide(arena, player) {
+  const [m, o] = [player.matrix, player.pos];
+  for (let y = 0; y < m.length; ++y) {
+    for (let x = 0; x < m[y].length; ++x) {
+      if (m[y][x] !== 0 &&
+          (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function merge(arena, player) {
+  player.matrix.forEach((row, y) => {
+    row.forEach((value, x) => {
+      if (value) arena[y + player.pos.y][x + player.pos.x] = value;
+    });
+  });
+}
+
+function arenaSweep() {
+  let lines = 0;
+  outer: for (let y = arena.length - 1; y >= 0; --y) {
+    for (let x = 0; x < COLS; ++x) {
+      if (arena[y][x] === 0) continue outer;
+    }
+    arena.splice(y, 1);
+    arena.unshift(Array(COLS).fill(0));
+    lines++;
+  }
+  if (lines > 0) {
+    score += lines * 100;
+    scoreDisplay.textContent = score;
+    playSound(400, 0.15);
+  }
+}
+
+function rotate(matrix) {
+  return matrix[0].map((_, i) => matrix.map(row => row[i])).reverse();
+}
+
+function playerRotate() {
+  const prev = player.matrix;
+  player.matrix = rotate(player.matrix);
+  if (collide(arena, player)) player.matrix = prev;
+  else playSound(300, 0.05);
+}
+
+function playerDrop() {
+  player.pos.y++;
+  if (collide(arena, player)) {
+    player.pos.y--;
+    merge(arena, player);
+    playSound(150, 0.1);
+    arenaSweep();
+    player = createPiece();
+    if (collide(arena, player)) {
+      running = false;
+      startBtn.disabled = false;
+      alert("ゲームオーバー！");
+      return;
+    }
+  }
+  dropCounter = 0;
+}
+
+function drawMatrix(matrix, offset) {
+  matrix.forEach((row, y) => {
+    row.forEach((value, x) => {
+      if (value) {
+        ctx.beginPath();
+        ctx.fillStyle = colors[value];
+        ctx.strokeStyle = "rgba(255,255,255,0.3)";
+        ctx.lineWidth = 1;
+        const px = (x + offset.x) * BLOCK;
+        const py = (y + offset.y) * BLOCK;
+        const r = 4; // 角の丸み
+        if (ctx.roundRect) ctx.roundRect(px, py, BLOCK - 1, BLOCK - 1, r);
+        else ctx.rect(px, py, BLOCK - 1, BLOCK - 1); // fallback
+        ctx.fill();
+        ctx.stroke();
+      }
+    });
+  });
+}
+
+function draw() {
+  ctx.fillStyle = "#f0f0f0";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawMatrix(arena, { x: 0, y: 0 });
+  if (player) drawMatrix(player.matrix, player.pos);
+}
+
+function update(time = 0) {
+  if (!running) return;
+  const delta = time - lastTime;
+  lastTime = time;
+  dropCounter += delta;
+  if (dropCounter > dropInterval) playerDrop();
+  draw();
+  requestAnimationFrame(update);
+}
+
+// キー操作
+document.addEventListener("keydown", e => {
+  if (!running || !player) return;
+  if (e.key === "ArrowLeft") {
+    player.pos.x--;
+    if (collide(arena, player)) player.pos.x++;
+    else playSound(500, 0.03);
+  } else if (e.key === "ArrowRight") {
+    player.pos.x++;
+    if (collide(arena, player)) player.pos.x--;
+    else playSound(500, 0.03);
+  } else if (e.key === "ArrowDown") {
+    playerDrop();
+  } else if (e.key === "Enter" || e.key === "ArrowUp") {
+    playerRotate();
+  }
+});
+
+// スタート
+startBtn.addEventListener("click", async () => {
+  await audioCtx.resume(); // 音が鳴るように
+  arena = createArena();
+  player = createPiece();
+  running = true;
+  dropCounter = 0;
+  lastTime = 0;
+  score = 0;
+  scoreDisplay.textContent = score;
+  startBtn.disabled = true;
+  update();
+});
+
+draw(); // 初期画面
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
